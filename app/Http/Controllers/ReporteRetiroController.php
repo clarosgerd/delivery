@@ -55,7 +55,7 @@ class ReporteRetiroController extends Controller
 
         $handle = fopen('php://temp', 'w+');
         fwrite($handle, "\xEF\xBB\xBF");
-        fputcsv($handle, ['Nombre', 'Apellido', 'Documento', 'N° corredor', 'Chip', 'Categoría', 'Talla polera', 'Souvenirs', 'Estado', 'Entregado por', 'Entregado el']);
+        fputcsv($handle, ['Nombre', 'Apellido', 'Documento', 'N° corredor', 'Chip', 'Categoría', 'Talla polera', 'Souvenirs', 'Tallas souvenirs', 'Estado', 'Entregado por', 'Entregado el']);
         foreach ($retiros as $r) {
             fputcsv($handle, [
                 $r->nombre,
@@ -66,6 +66,7 @@ class ReporteRetiroController extends Controller
                 $r->categoria,
                 self::tallaPolera($r->talla),
                 $r->souvenirs,
+                $r->tallas_souvenirs,
                 $r->estado,
                 $r->entregado_por,
                 optional($r->entregado_at)->format('Y-m-d H:i'),
@@ -117,7 +118,9 @@ class ReporteRetiroController extends Controller
      * traer el sentinel legacy 'No shirt' = no lleva polera); `souvenirs`
      * son los nombres separados por ", " (columna "Souvenirs" del CSV del
      * organizador). Un ítem que es la polera también aparece en souvenirs
-     * con su nombre — la tabla de poleras es la que abre por talla.
+     * con su nombre. Si el sync trajo `tallas_souvenirs` (11/12/2026), cada
+     * souvenir con talla se cuenta como "Nombre — Talla" (ej. el croptop por
+     * talla); sin ese dato se cuenta solo por nombre, como antes.
      *
      * @return array{poleras: array<string, array{total: int, entregados: int, pendientes: int}>, souvenirs: array<string, array{total: int, entregados: int, pendientes: int}>}
      */
@@ -133,7 +136,7 @@ class ReporteRetiroController extends Controller
         };
 
         RetiroSitio::where('evento_id', $evento->evento_id)
-            ->select(['talla', 'souvenirs', 'estado'])
+            ->select(['talla', 'souvenirs', 'tallas_souvenirs', 'estado'])
             ->cursor()
             ->each(function (RetiroSitio $r) use (&$poleras, &$souvenirs, $sumar) {
                 $entregado = $r->estado === 'entregado';
@@ -143,15 +146,49 @@ class ReporteRetiroController extends Controller
                     $sumar($poleras, $talla, $entregado);
                 }
 
+                $tallas = self::tallasPorSouvenir($r->tallas_souvenirs);
                 foreach (preg_split('/\s*,\s*/', (string) $r->souvenirs, -1, PREG_SPLIT_NO_EMPTY) as $souvenir) {
-                    $sumar($souvenirs, $souvenir, $entregado);
+                    // Cada talla se usa una sola vez: si alguien lleva 2
+                    // croptops de tallas distintas, cuenta uno de cada una.
+                    $tallaSouvenir = isset($tallas[$souvenir]) ? array_shift($tallas[$souvenir]) : null;
+                    $sumar($souvenirs, $tallaSouvenir !== null ? $souvenir.self::SEPARADOR_TALLA.$tallaSouvenir : $souvenir, $entregado);
                 }
             });
 
         uksort($poleras, [self::class, 'compararTallas']);
-        ksort($souvenirs, SORT_NATURAL | SORT_FLAG_CASE);
+        uksort($souvenirs, function (string $a, string $b): int {
+            [$nombreA, $tallaA] = array_pad(explode(self::SEPARADOR_TALLA, $a, 2), 2, '');
+            [$nombreB, $tallaB] = array_pad(explode(self::SEPARADOR_TALLA, $b, 2), 2, '');
+
+            return strnatcasecmp($nombreA, $nombreB) ?: self::compararTallas($tallaA, $tallaB);
+        });
 
         return ['poleras' => $poleras, 'souvenirs' => $souvenirs];
+    }
+
+    private const SEPARADOR_TALLA = ' — ';
+
+    /**
+     * "Polera: M, Croptop (Solo Damas): S" → ['Polera' => ['M'], 'Croptop (Solo Damas)' => ['S']].
+     * Corta en el ÚLTIMO ": " de cada parte, por si el nombre trae ":".
+     *
+     * @return array<string, list<string>>
+     */
+    private static function tallasPorSouvenir(?string $tallasSouvenirs): array
+    {
+        $tallas = [];
+        foreach (preg_split('/\s*,\s*/', (string) $tallasSouvenirs, -1, PREG_SPLIT_NO_EMPTY) as $parte) {
+            $corte = strrpos($parte, ': ');
+            if ($corte === false) {
+                continue;
+            }
+            $talla = trim(substr($parte, $corte + 2));
+            if ($talla !== '') {
+                $tallas[trim(substr($parte, 0, $corte))][] = mb_strtoupper($talla);
+            }
+        }
+
+        return $tallas;
     }
 
     /** Talla normalizada, o null si el participante no lleva polera. */

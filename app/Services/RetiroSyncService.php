@@ -196,6 +196,9 @@ class RetiroSyncService
             'tipo_formulario' => $fila['Tipo de formulario'] ?? null,
             'talla' => $fila['Talla/Polera'] ?? null,
             'souvenirs' => $fila['Souvenirs'] ?? null,
+            // Talla de cada souvenir (11/12/2026) — null si ApiRestEvent
+            // todavía no manda la columna.
+            'tallas_souvenirs' => filled($fila['TallasSouvenirs'] ?? null) ? $fila['TallasSouvenirs'] : null,
             'telefono' => $fila['Teléfono'] ?? null,
             'correo' => $fila['Correo'] ?? null,
             // pago_status SÍ se pisa en cada re-sync (a diferencia de

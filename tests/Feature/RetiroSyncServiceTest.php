@@ -61,6 +61,22 @@ class RetiroSyncServiceTest extends TestCase
         $retiro = RetiroSitio::where('evento_id', 1)->where('documento', '12345')->first();
         $this->assertNull($retiro->categoria_recalculada);
         $this->assertNull($retiro->categoria_recalculada_color);
+        $this->assertNull($retiro->tallas_souvenirs); // CSV sin la columna TallasSouvenirs
+    }
+
+    public function test_mapea_tallas_souvenirs_del_csv(): void
+    {
+        $config = EventoRetiroConfig::create([
+            'evento_id' => 1, 'evento_nombre' => 'Evento Test', 'csv_url' => 'https://fuente-csv.test/participantes.csv',
+        ]);
+
+        $this->fakeCsv(['TallasSouvenirs' => 'Croptop (Solo Damas): S']);
+
+        (new RetiroSyncService())->sincronizar($config);
+
+        $this->assertDatabaseHas('retiros_sitio', [
+            'evento_id' => 1, 'documento' => '12345', 'tallas_souvenirs' => 'Croptop (Solo Damas): S',
+        ]);
     }
 
     /**
