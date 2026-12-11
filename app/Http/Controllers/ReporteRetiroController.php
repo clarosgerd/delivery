@@ -30,6 +30,8 @@ class ReporteRetiroController extends Controller
             'qSeleccionado' => $q,
             'retiros' => $retiros,
             'resumen' => $this->resumen($evento),
+            'inventario' => $this->inventario($evento),
+            'inventarioCsvUrl' => URL::signedRoute('retiro.reporte.inventario.csv', ['evento' => $evento->evento_id]),
             // Link con su propia firma — no se puede armar reemplazando texto
             // en la URL de la página (cada ruta firma su propio path).
             'csvUrl' => URL::signedRoute('retiro.reporte.csv', array_filter([
@@ -53,7 +55,7 @@ class ReporteRetiroController extends Controller
 
         $handle = fopen('php://temp', 'w+');
         fwrite($handle, "\xEF\xBB\xBF");
-        fputcsv($handle, ['Nombre', 'Apellido', 'Documento', 'N° corredor', 'Chip', 'Categoría', 'Estado', 'Entregado por', 'Entregado el']);
+        fputcsv($handle, ['Nombre', 'Apellido', 'Documento', 'N° corredor', 'Chip', 'Categoría', 'Talla polera', 'Souvenirs', 'Estado', 'Entregado por', 'Entregado el']);
         foreach ($retiros as $r) {
             fputcsv($handle, [
                 $r->nombre,
@@ -62,6 +64,8 @@ class ReporteRetiroController extends Controller
                 $r->numero_corredor,
                 $r->chip,
                 $r->categoria,
+                self::tallaPolera($r->talla),
+                $r->souvenirs,
                 $r->estado,
                 $r->entregado_por,
                 optional($r->entregado_at)->format('Y-m-d H:i'),
@@ -75,6 +79,102 @@ class ReporteRetiroController extends Controller
             'Content-Type' => 'text/csv; charset=UTF-8',
             'Content-Disposition' => 'attachment; filename="entregas-sitio-evento-'.$evento->evento_id.'.csv"',
         ]);
+    }
+
+    /**
+     * Cuántas poleras (por talla) y souvenirs (por ítem) faltan entregar
+     * (11/12/2026) — pedido del usuario: el reporte contaba personas, pero
+     * no cuánto material físico queda por entregar. Misma firma que el
+     * reporte, solo cubre `evento`.
+     */
+    public function exportInventarioCsv(Request $request, EventoRetiroConfig $evento): Response
+    {
+        abort_unless($request->hasValidSignature(), 403);
+
+        $inventario = $this->inventario($evento);
+
+        $handle = fopen('php://temp', 'w+');
+        fwrite($handle, "\xEF\xBB\xBF");
+        fputcsv($handle, ['Tipo', 'Ítem', 'Total', 'Entregados', 'Pendientes']);
+        foreach (['poleras' => 'Polera', 'souvenirs' => 'Souvenir'] as $clave => $tipo) {
+            foreach ($inventario[$clave] as $item => $c) {
+                fputcsv($handle, [$tipo, $item, $c['total'], $c['entregados'], $c['pendientes']]);
+            }
+        }
+        rewind($handle);
+        $csv = stream_get_contents($handle);
+        fclose($handle);
+
+        return response($csv, 200, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="pendientes-poleras-souvenirs-evento-'.$evento->evento_id.'.csv"',
+        ]);
+    }
+
+    /**
+     * Conteo por talla de polera y por souvenir, separado en entregados y
+     * pendientes. `talla` viene de TallaPoleraData en ApiRestEvent (puede
+     * traer el sentinel legacy 'No shirt' = no lleva polera); `souvenirs`
+     * son los nombres separados por ", " (columna "Souvenirs" del CSV del
+     * organizador). Un ítem que es la polera también aparece en souvenirs
+     * con su nombre — la tabla de poleras es la que abre por talla.
+     *
+     * @return array{poleras: array<string, array{total: int, entregados: int, pendientes: int}>, souvenirs: array<string, array{total: int, entregados: int, pendientes: int}>}
+     */
+    private function inventario(EventoRetiroConfig $evento): array
+    {
+        $poleras = [];
+        $souvenirs = [];
+
+        $sumar = function (array &$tabla, string $item, bool $entregado): void {
+            $tabla[$item] ??= ['total' => 0, 'entregados' => 0, 'pendientes' => 0];
+            $tabla[$item]['total']++;
+            $tabla[$item][$entregado ? 'entregados' : 'pendientes']++;
+        };
+
+        RetiroSitio::where('evento_id', $evento->evento_id)
+            ->select(['talla', 'souvenirs', 'estado'])
+            ->cursor()
+            ->each(function (RetiroSitio $r) use (&$poleras, &$souvenirs, $sumar) {
+                $entregado = $r->estado === 'entregado';
+
+                $talla = self::tallaPolera($r->talla);
+                if ($talla !== null) {
+                    $sumar($poleras, $talla, $entregado);
+                }
+
+                foreach (preg_split('/\s*,\s*/', (string) $r->souvenirs, -1, PREG_SPLIT_NO_EMPTY) as $souvenir) {
+                    $sumar($souvenirs, $souvenir, $entregado);
+                }
+            });
+
+        uksort($poleras, [self::class, 'compararTallas']);
+        ksort($souvenirs, SORT_NATURAL | SORT_FLAG_CASE);
+
+        return ['poleras' => $poleras, 'souvenirs' => $souvenirs];
+    }
+
+    /** Talla normalizada, o null si el participante no lleva polera. */
+    private static function tallaPolera(?string $talla): ?string
+    {
+        $talla = trim((string) $talla);
+
+        return $talla === '' || strcasecmp($talla, 'No shirt') === 0 ? null : mb_strtoupper($talla);
+    }
+
+    /** XS, S, M, L, XL, XXL... en orden de tamaño; lo desconocido al final, alfabético. */
+    private static function compararTallas(string $a, string $b): int
+    {
+        $orden = ['2', '4', '6', '8', '10', '12', '14', '16', 'XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', 'XXXL', '3XL', '4XL'];
+        $ia = array_search($a, $orden, true);
+        $ib = array_search($b, $orden, true);
+
+        return match (true) {
+            $ia !== false && $ib !== false => $ia <=> $ib,
+            $ia !== false => -1,
+            $ib !== false => 1,
+            default => strnatcasecmp($a, $b),
+        };
     }
 
     /**

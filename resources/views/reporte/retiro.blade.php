@@ -26,6 +26,53 @@
         </x-card>
     </div>
 
+    {{-- Poleras y souvenirs que faltan entregar (11/12/2026) — sobre todo el
+         evento, no depende del filtro/buscador de abajo. --}}
+    <div class="flex items-center mb-2">
+        <h2 class="text-base font-semibold">Material por entregar</h2>
+        <a href="{{ $inventarioCsvUrl }}"
+           class="ml-auto px-3 py-1.5 rounded-md bg-white border border-slate-300 hover:bg-slate-50 text-sm">Descargar CSV de material</a>
+    </div>
+    <div class="grid sm:grid-cols-2 gap-3 mb-5">
+        @foreach (['poleras' => ['Poleras por talla', 'Talla', 'Ningún participante lleva polera.'], 'souvenirs' => ['Souvenirs', 'Souvenir', 'Ningún participante lleva souvenirs.']] as $clave => [$titulo, $columna, $vacio])
+            <x-card class="!mb-0 !p-0 overflow-x-auto">
+                <div class="px-3 py-2 font-semibold text-sm border-b border-slate-100">{{ $titulo }}</div>
+                <table class="w-full text-sm">
+                    <thead class="bg-slate-50 text-left">
+                        <tr>
+                            <th class="px-3 py-2">{{ $columna }}</th>
+                            <th class="px-3 py-2 text-right">Faltan</th>
+                            <th class="px-3 py-2 text-right">Entregados</th>
+                            <th class="px-3 py-2 text-right">Total</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @forelse ($inventario[$clave] as $item => $c)
+                            <tr class="border-t border-slate-100">
+                                <td class="px-3 py-2">{{ $item }}</td>
+                                <td class="px-3 py-2 text-right font-bold {{ $c['pendientes'] > 0 ? 'text-amber-700' : 'text-slate-400' }}">{{ $c['pendientes'] }}</td>
+                                <td class="px-3 py-2 text-right text-green-700">{{ $c['entregados'] }}</td>
+                                <td class="px-3 py-2 text-right">{{ $c['total'] }}</td>
+                            </tr>
+                        @empty
+                            <tr><td colspan="4" class="px-3 py-4 text-center text-slate-400">{{ $vacio }}</td></tr>
+                        @endforelse
+                    </tbody>
+                    @if (count($inventario[$clave]) > 1)
+                        <tfoot class="bg-slate-50 font-semibold">
+                            <tr class="border-t border-slate-200">
+                                <td class="px-3 py-2">Total</td>
+                                <td class="px-3 py-2 text-right text-amber-700">{{ array_sum(array_column($inventario[$clave], 'pendientes')) }}</td>
+                                <td class="px-3 py-2 text-right text-green-700">{{ array_sum(array_column($inventario[$clave], 'entregados')) }}</td>
+                                <td class="px-3 py-2 text-right">{{ array_sum(array_column($inventario[$clave], 'total')) }}</td>
+                            </tr>
+                        </tfoot>
+                    @endif
+                </table>
+            </x-card>
+        @endforeach
+    </div>
+
     <form method="GET" action="{{ request()->url() }}" class="mb-3">
         <input type="hidden" name="signature" value="{{ request()->query('signature') }}">
         @if ($estadoSeleccionado !== '')

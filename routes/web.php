@@ -73,3 +73,4 @@ Route::post('/repartidor/{token}/envios/{envio}/entregar', [RepartidorController
 // `hasValidSignatureWhileIgnoring(['estado'])`.
 Route::get('/retiro/{evento:evento_id}/reporte', [ReporteRetiroController::class, 'show'])->whereNumber('evento')->name('retiro.reporte');
 Route::get('/retiro/{evento:evento_id}/reporte.csv', [ReporteRetiroController::class, 'exportCsv'])->whereNumber('evento')->name('retiro.reporte.csv');
+Route::get('/retiro/{evento:evento_id}/reporte-inventario.csv', [ReporteRetiroController::class, 'exportInventarioCsv'])->whereNumber('evento')->name('retiro.reporte.inventario.csv');
