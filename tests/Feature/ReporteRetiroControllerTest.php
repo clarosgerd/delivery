@@ -95,7 +95,7 @@ class ReporteRetiroControllerTest extends TestCase
         $csv = str_replace("\xEF\xBB\xBF", '', $this->get($url)->assertOk()->getContent());
         $header = str_getcsv(explode("\n", trim($csv))[0]);
 
-        $this->assertSame(['Nombre', 'Apellido', 'Documento', 'N° corredor', 'Chip', 'Categoría', 'Talla polera', 'Souvenirs', 'Estado', 'Entregado por', 'Entregado el'], $header);
+        $this->assertSame(['Nombre', 'Apellido', 'Documento', 'N° corredor', 'Chip', 'Categoría', 'Talla polera', 'Souvenirs', 'Tallas souvenirs', 'Estado', 'Entregado por', 'Entregado el'], $header);
         $this->assertStringContainsString('Ana,Gomez,12345,101,CHIP101', $csv);
     }
 
@@ -138,6 +138,31 @@ class ReporteRetiroControllerTest extends TestCase
 
         $this->get($url . '&q=Fernandez')->assertOk()->assertSeeText('Carlos')->assertDontSeeText('Maria');
         $this->get($url . '&q=9019450')->assertOk()->assertSeeText('Carlos')->assertDontSeeText('Maria');
+    }
+
+    /**
+     * Tallas del croptop (y cualquier souvenir con talla) — 11/12/2026.
+     */
+    public function test_souvenirs_con_talla_se_cuentan_por_talla(): void
+    {
+        $this->crearEvento();
+        $this->crearRetiro(90020, 'pendiente', ['talla' => 'M', 'souvenirs' => 'Polera, Croptop (Solo Damas)', 'tallas_souvenirs' => 'Polera: M, Croptop (Solo Damas): s']);
+        $this->crearRetiro(90020, 'entregado', ['souvenirs' => 'Croptop (Solo Damas)', 'tallas_souvenirs' => 'Croptop (Solo Damas): S']);
+        $this->crearRetiro(90020, 'pendiente', ['souvenirs' => 'Croptop (Solo Damas)', 'tallas_souvenirs' => 'Croptop (Solo Damas): XS']);
+        $this->crearRetiro(90020, 'pendiente', ['souvenirs' => 'Croptop (Solo Damas), Croptop (Solo Damas), Gorra', 'tallas_souvenirs' => 'Croptop (Solo Damas): L, Croptop (Solo Damas): S']);
+        // Sincronizado antes de que ApiRestEvent mandara las tallas: solo por nombre.
+        $this->crearRetiro(90020, 'pendiente', ['souvenirs' => 'Croptop (Solo Damas)']);
+
+        $url = URL::signedRoute('retiro.reporte', ['evento' => 90020]);
+        $souvenirs = $this->get($url)->assertOk()->assertSeeText('Croptop (Solo Damas) — XS')->viewData('inventario')['souvenirs'];
+
+        $this->assertSame([
+            'Croptop (Solo Damas) — XS', 'Croptop (Solo Damas) — S', 'Croptop (Solo Damas) — L', 'Croptop (Solo Damas)',
+            'Gorra', 'Polera — M',
+        ], array_keys($souvenirs));
+        $this->assertSame(['total' => 3, 'entregados' => 1, 'pendientes' => 2], $souvenirs['Croptop (Solo Damas) — S']);
+        $this->assertSame(['total' => 1, 'entregados' => 0, 'pendientes' => 1], $souvenirs['Croptop (Solo Damas) — L']);
+        $this->assertSame(['total' => 1, 'entregados' => 0, 'pendientes' => 1], $souvenirs['Croptop (Solo Damas)']);
     }
 
     /**

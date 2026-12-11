@@ -21,6 +21,7 @@ class RetiroSitio extends Model
         'tipo_formulario',
         'talla',
         'souvenirs',
+        'tallas_souvenirs',
         'telefono',
         'correo',
         'pago_status',
