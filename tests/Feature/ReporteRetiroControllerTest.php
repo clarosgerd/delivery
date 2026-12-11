@@ -95,7 +95,7 @@ class ReporteRetiroControllerTest extends TestCase
         $csv = str_replace("\xEF\xBB\xBF", '', $this->get($url)->assertOk()->getContent());
         $header = str_getcsv(explode("\n", trim($csv))[0]);
 
-        $this->assertSame(['Nombre', 'Apellido', 'Documento', 'N° corredor', 'Chip', 'Categoría', 'Estado', 'Entregado por', 'Entregado el'], $header);
+        $this->assertSame(['Nombre', 'Apellido', 'Documento', 'N° corredor', 'Chip', 'Categoría', 'Talla polera', 'Souvenirs', 'Estado', 'Entregado por', 'Entregado el'], $header);
         $this->assertStringContainsString('Ana,Gomez,12345,101,CHIP101', $csv);
     }
 
@@ -138,6 +138,73 @@ class ReporteRetiroControllerTest extends TestCase
 
         $this->get($url . '&q=Fernandez')->assertOk()->assertSeeText('Carlos')->assertDontSeeText('Maria');
         $this->get($url . '&q=9019450')->assertOk()->assertSeeText('Carlos')->assertDontSeeText('Maria');
+    }
+
+    /**
+     * Poleras y souvenirs que faltan entregar (11/12/2026) — pedido del usuario.
+     */
+    public function test_muestra_poleras_y_souvenirs_que_faltan_entregar(): void
+    {
+        $this->crearEvento();
+        $this->crearRetiro(90020, 'pendiente', ['talla' => 'M', 'souvenirs' => 'Polera, Gorra']);
+        $this->crearRetiro(90020, 'pendiente', ['talla' => 'm', 'souvenirs' => 'Polera']);
+        $this->crearRetiro(90020, 'entregado', ['talla' => 'M', 'souvenirs' => 'Polera, Gorra']);
+        $this->crearRetiro(90020, 'pendiente', ['talla' => 'XL', 'souvenirs' => 'Medalla']);
+        $this->crearRetiro(90020, 'pendiente', ['talla' => 'No shirt', 'souvenirs' => null]);
+
+        $url = URL::signedRoute('retiro.reporte', ['evento' => 90020]);
+        $inventario = $this->get($url)->assertOk()->assertSeeText('Material por entregar')->viewData('inventario');
+
+        $this->assertSame(['M', 'XL'], array_keys($inventario['poleras'])); // 'No shirt' no cuenta, 'm' se une a 'M'
+        $this->assertSame(['total' => 3, 'entregados' => 1, 'pendientes' => 2], $inventario['poleras']['M']);
+        $this->assertSame(['total' => 1, 'entregados' => 0, 'pendientes' => 1], $inventario['poleras']['XL']);
+        $this->assertSame(['total' => 2, 'entregados' => 1, 'pendientes' => 1], $inventario['souvenirs']['Gorra']);
+        $this->assertSame(['total' => 1, 'entregados' => 0, 'pendientes' => 1], $inventario['souvenirs']['Medalla']);
+        $this->assertSame(['total' => 3, 'entregados' => 1, 'pendientes' => 2], $inventario['souvenirs']['Polera']);
+    }
+
+    public function test_el_inventario_no_depende_del_filtro_ni_mezcla_eventos(): void
+    {
+        $this->crearEvento();
+        EventoRetiroConfig::create(['evento_id' => 99999, 'evento_nombre' => 'Otro evento', 'csv_url' => 'https://x.test/x.csv']);
+        $this->crearRetiro(90020, 'pendiente', ['talla' => 'S']);
+        $this->crearRetiro(90020, 'entregado', ['talla' => 'S']);
+        $this->crearRetiro(99999, 'pendiente', ['talla' => 'S']);
+
+        $url = URL::signedRoute('retiro.reporte', ['evento' => 90020]);
+        $inventario = $this->get($url.'&estado=entregado')->assertOk()->viewData('inventario');
+
+        $this->assertSame(['total' => 2, 'entregados' => 1, 'pendientes' => 1], $inventario['poleras']['S']);
+    }
+
+    public function test_tallas_ordenadas_por_tamano(): void
+    {
+        $this->crearEvento();
+        foreach (['XL', 'S', 'XXL', 'M', 'XS', 'L', 'Unica'] as $talla) {
+            $this->crearRetiro(90020, 'pendiente', ['talla' => $talla]);
+        }
+
+        $url = URL::signedRoute('retiro.reporte', ['evento' => 90020]);
+        $inventario = $this->get($url)->assertOk()->viewData('inventario');
+
+        $this->assertSame(['XS', 'S', 'M', 'L', 'XL', 'XXL', 'UNICA'], array_keys($inventario['poleras']));
+    }
+
+    public function test_csv_de_material_pendiente(): void
+    {
+        $this->crearEvento();
+        $this->crearRetiro(90020, 'pendiente', ['talla' => 'M', 'souvenirs' => 'Gorra']);
+        $this->crearRetiro(90020, 'entregado', ['talla' => 'M', 'souvenirs' => 'Gorra']);
+
+        $this->get('/retiro/90020/reporte-inventario.csv')->assertForbidden();
+
+        $url = URL::signedRoute('retiro.reporte.inventario.csv', ['evento' => 90020]);
+        $csv = str_replace("\xEF\xBB\xBF", '', $this->get($url)->assertOk()->getContent());
+        $lineas = array_map('str_getcsv', explode("\n", trim($csv)));
+
+        $this->assertSame(['Tipo', 'Ítem', 'Total', 'Entregados', 'Pendientes'], $lineas[0]);
+        $this->assertSame(['Polera', 'M', '2', '1', '1'], $lineas[1]);
+        $this->assertSame(['Souvenir', 'Gorra', '2', '1', '1'], $lineas[2]);
     }
 
     public function test_buscador_se_combina_con_filtro_de_estado(): void
